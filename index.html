@@ -280,14 +280,21 @@ document.getElementById('cfg-save').addEventListener('click', ()=>{
 });
 document.getElementById('cfg-fetch').addEventListener('click', async ()=>{
   const status = document.getElementById('cfg-fetch-status');
-  const base = document.getElementById('cfg-url').value.trim().replace(/\/v1\/?$/,'').replace(/\/$/,'') || 'http://localhost:11434';
+  const raw = document.getElementById('cfg-url').value.trim() || 'http://localhost:11434';
+  // A relative proxy path (e.g. "/api/chat") needs a matching "/api/tags"-style
+  // sibling route on your own server/function; a real http(s) Ollama base just
+  // gets /api/tags appended (after stripping a trailing /v1, for cloud-style URLs).
+  const isRelativeProxy = raw.startsWith('/') || !/^https?:\/\//.test(raw);
+  const tagsEndpoint = isRelativeProxy
+    ? raw.replace(/\/[^/]*$/, '') + '/tags'
+    : raw.replace(/\/v1\/?$/,'').replace(/\/$/,'') + '/api/tags';
   status.textContent = 'Fetching…';
   try{
     const headers = {};
     const key = document.getElementById('cfg-key').value.trim();
     if(key) headers['Authorization'] = 'Bearer ' + key;
-    const resp = await fetch(base + '/api/tags', {headers});
-    if(!resp.ok) throw new Error('HTTP '+resp.status);
+    const resp = await fetch(tagsEndpoint, {headers});
+    if(!resp.ok) throw new Error('HTTP '+resp.status+' from '+tagsEndpoint);
     const data = await resp.json();
     const names = (data.models || []).map(m=>m.name || m.model).filter(Boolean);
     if(!names.length) throw new Error('Server returned no models');
