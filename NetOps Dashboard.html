@@ -280,7 +280,7 @@ document.getElementById('cfg-save').addEventListener('click', ()=>{
 });
 document.getElementById('cfg-fetch').addEventListener('click', async ()=>{
   const status = document.getElementById('cfg-fetch-status');
-  const base = document.getElementById('cfg-url').value.trim().replace(/\/v1\/?$/,'').replace(/\/$/,'') || 'https://ollama.com/v1/api/tags';
+  const base = document.getElementById('cfg-url').value.trim().replace(/\/v1\/?$/,'').replace(/\/$/,'') || 'http://localhost:11434';
   status.textContent = 'Fetching…';
   try{
     const headers = {};
@@ -328,11 +328,15 @@ document.getElementById('chat-form').addEventListener('submit', async (e)=>{
 
   try{
     const base = cfg.url.replace(/\/$/,'');
-    // Cloud (https://ollama.com/v1) and any /v1 base use the OpenAI-compatible
-    // /v1/chat/completions route; a plain local base (http://localhost:11434)
-    // uses Ollama's native /api/chat route.
-    const isOpenAIStyle = /\/v1$/.test(base);
-    const endpoint = isOpenAIStyle ? (base + '/chat/completions') : (base + '/api/chat');
+    // A relative path (e.g. "/api/chat") means your own same-origin proxy
+    // (such as a Vercel serverless function) -- call it as-is, no CORS involved.
+    // A full https://ollama.com/v1 or /v1-suffixed URL uses the OpenAI-compatible
+    // /chat/completions route; a plain local base (http://localhost:11434) uses
+    // Ollama's native /api/chat route. NOTE: calling ollama.com directly from
+    // the browser will usually fail with a CORS error -- use a proxy instead.
+    const isRelativeProxy = base.startsWith('/') || (!/^https?:\/\//.test(base));
+    const isOpenAIStyle = isRelativeProxy ? true : /\/v1$/.test(base);
+    const endpoint = isRelativeProxy ? (base || '/api/chat') : (isOpenAIStyle ? (base + '/chat/completions') : (base + '/api/chat'));
     const headers = {'Content-Type':'application/json'};
     if(cfg.key) headers['Authorization'] = 'Bearer ' + cfg.key;
     const resp = await fetch(endpoint, {
