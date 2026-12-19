@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>NetOps Dashboard</title>
+<meta name="claude:search" content="A network operations dashboard web app with a sidebar for Device Management, Network Management, and an AI Chatbot powered by a local Ollama model. Lets you add/track devices, view network stat cards, and chat with any Ollama model via a configurable API endpoint. Resembles a lightweight NOC admin panel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  --bg:#f3f5f8; --panel:#ffffff; --border:#e2e6ec; --text:#1b2330; --muted:#6b7684;
+  --accent:#3366ff; --accent-ink:#ffffff; --sidebar:#131a2b; --sidebar-text:#c7cfe0;
+  --sidebar-active:#223059; --ok:#1fa971; --warn:#e0a312; --bad:#e14b4b;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f141d; --panel:#161d29; --border:#28313f; --text:#e7ecf3; --muted:#90a0b5;
+    --sidebar:#0a0e16; --sidebar-active:#1d2740;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f141d; --panel:#161d29; --border:#28313f; --text:#e7ecf3; --muted:#90a0b5;
+  --sidebar:#0a0e16; --sidebar-active:#1d2740;
+}
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  display:flex; min-height:100vh;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+#sidebar{
+  width:220px; flex:0 0 220px; background:var(--sidebar); color:var(--sidebar-text);
+  padding:16px 10px; display:flex; flex-direction:column; gap:4px;
+}
+#sidebar h1{font-size:15px; color:#fff; margin:6px 10px 16px; font-weight:700;}
+.nav-btn{
+  display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:8px; border:none;
+  background:transparent; color:var(--sidebar-text); cursor:pointer; font-size:14px; text-align:left;
+}
+.nav-btn.active{background:var(--sidebar-active); color:#fff;}
+.nav-btn:hover{background:var(--sidebar-active);}
+#main{flex:1; padding:24px; overflow-x:auto; max-width:100%;}
+.view{display:none;}
+.view.active{display:block;}
+h2{margin-top:0;}
+.cards{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px;}
+.card{background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px;}
+.card .label{font-size:12px; color:var(--muted);}
+.card .val{font-size:22px; font-weight:700; margin-top:4px;}
+table{width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--border); border-radius:10px; overflow:hidden;}
+th,td{padding:10px 12px; text-align:left; border-bottom:1px solid var(--border); font-size:14px;}
+th{color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase;}
+tr:last-child td{border-bottom:none;}
+.badge{padding:2px 8px; border-radius:20px; font-size:12px; font-weight:600;}
+.badge.ok{background:rgba(31,169,113,.15); color:var(--ok);}
+.badge.warn{background:rgba(224,163,18,.15); color:var(--warn);}
+.badge.bad{background:rgba(225,75,75,.15); color:var(--bad);}
+input,select,button,textarea{font-family:inherit; font-size:14px;}
+input[type=text],input[type=url],input[type=password],select{
+  padding:8px 10px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text);
+}
+.btn{padding:8px 14px; border-radius:6px; border:none; background:var(--accent); color:var(--accent-ink); cursor:pointer; font-weight:600;}
+.btn.secondary{background:transparent; border:1px solid var(--border); color:var(--text);}
+.row{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; align-items:center;}
+.panel{background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:16px;}
+#chat-log{height:360px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:4px 2px;}
+.msg{max-width:80%; padding:10px 12px; border-radius:10px; font-size:14px; line-height:1.4; white-space:pre-wrap;}
+.msg.user{align-self:flex-end; background:var(--accent); color:#fff;}
+.msg.ai{align-self:flex-start; background:var(--bg); border:1px solid var(--border);}
+.msg.sys{align-self:center; color:var(--muted); font-size:12px;}
+#chat-form{display:flex; gap:8px; margin-top:12px;}
+#chat-input{flex:1; resize:none; height:42px; padding:10px;}
+.small{font-size:12px; color:var(--muted);}
+.del{cursor:pointer; color:var(--bad); font-size:13px;}
+</style>
+</head>
+<body>
+<nav id="sidebar">
+  <h1>⚙ NetOps Dashboard</h1>
+  <button class="nav-btn active" data-view="devices">🖥 Device Management</button>
+  <button class="nav-btn" data-view="network">🌐 Network Management</button>
+  <button class="nav-btn" data-view="chat">🤖 AI Chatbot</button>
+  <button class="nav-btn" data-view="settings">🔧 Settings</button>
+</nav>
+
+<main id="main">
+
+  <section id="view-devices" class="view active">
+    <h2>Device Management</h2>
+    <div class="row">
+      <input type="text" id="dev-name" placeholder="Device name">
+      <input type="text" id="dev-ip" placeholder="IP address">
+      <select id="dev-type"><option>Router</option><option>Switch</option><option>AP</option><option>Server</option><option>Other</option></select>
+      <select id="dev-status"><option value="ok">Online</option><option value="warn">Degraded</option><option value="bad">Offline</option></select>
+      <button class="btn" id="dev-add">Add device</button>
+    </div>
+    <table>
+      <thead><tr><th>Name</th><th>IP</th><th>Type</th><th>Status</th><th></th></tr></thead>
+      <tbody id="dev-rows"></tbody>
+    </table>
+  </section>
+
+  <section id="view-network" class="view">
+    <h2>Network Management</h2>
+    <div class="cards" id="net-cards"></div>
+    <div class="panel">
+      <h3 style="margin-top:0">Edit stats</h3>
+      <div class="row">
+        <input type="text" id="net-devcount" placeholder="Devices online" style="width:140px">
+        <input type="text" id="net-bw" placeholder="Bandwidth use (e.g. 420 Mbps)" style="width:200px">
+        <input type="text" id="net-latency" placeholder="Avg latency (e.g. 12 ms)" style="width:200px">
+        <input type="text" id="net-alerts" placeholder="Active alerts" style="width:140px">
+        <button class="btn" id="net-save">Save</button>
+      </div>
+      <p class="small">These are manual entries — wire them up to your monitoring API/SNMP poller later.</p>
+    </div>
+  </section>
+
+  <section id="view-chat" class="view">
+    <h2>AI Chatbot</h2>
+    <p class="small">Connected to Ollama at <span id="chat-endpoint-label">—</span>, model <span id="chat-model-label">—</span>. Change this in Settings.</p>
+    <div class="panel">
+      <div id="chat-log"></div>
+      <form id="chat-form">
+        <textarea id="chat-input" placeholder="Ask about your network, devices, configs..."></textarea>
+        <button class="btn" type="submit">Send</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view">
+    <h2>Settings</h2>
+    <div class="panel">
+      <h3 style="margin-top:0">Ollama connection</h3>
+      <div class="row" style="flex-direction:column; align-items:stretch; max-width:460px;">
+        <label class="small">Ollama base URL</label>
+        <input type="url" id="cfg-url" placeholder="http://localhost:11434">
+        <label class="small">Model</label>
+        <select id="cfg-model"></select>
+        <input type="text" id="cfg-model-custom" placeholder="Type a custom model name" style="display:none; margin-top:6px;">
+        <label class="small">API key (required for Ollama cloud, optional for local)</label>
+        <input type="password" id="cfg-key" placeholder="Leave blank if none">
+        <div style="margin-top:8px;"><button class="btn" id="cfg-save">Save settings</button> <button class="btn secondary" id="cfg-fetch" type="button">Fetch live list from server</button> <span id="cfg-saved" class="small"></span></div>
+        <p class="small" id="cfg-fetch-status"></p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+// ---------- storage helpers ----------
+const store = {
+  get(k,d){ try{ const v = localStorage.getItem(k); return v===null?d:JSON.parse(v); }catch(e){ return d; } },
+  set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+
+// ---------- nav ----------
+document.querySelectorAll('.nav-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('view-'+btn.dataset.view).classList.add('active');
+  });
+});
+
+// ---------- devices ----------
+let devices = store.get('netops_devices', [
+  {name:'Core Router', ip:'192.168.1.1', type:'Router', status:'ok'},
+  {name:'Main Switch', ip:'192.168.1.2', type:'Switch', status:'ok'}
+]);
+function renderDevices(){
+  const rows = document.getElementById('dev-rows');
+  rows.innerHTML = devices.map((d,i)=>`
+    <tr>
+      <td>${esc(d.name)}</td><td>${esc(d.ip)}</td><td>${esc(d.type)}</td>
+      <td><span class="badge ${d.status}">${d.status==='ok'?'Online':d.status==='warn'?'Degraded':'Offline'}</span></td>
+      <td><span class="del" data-i="${i}">remove</span></td>
+    </tr>`).join('') || '<tr><td colspan="5" class="small">No devices yet.</td></tr>';
+  rows.querySelectorAll('.del').forEach(el=>el.addEventListener('click', ()=>{
+    devices.splice(+el.dataset.i,1); store.set('netops_devices', devices); renderDevices();
+  }));
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+document.getElementById('dev-add').addEventListener('click', ()=>{
+  const name = document.getElementById('dev-name').value.trim();
+  const ip = document.getElementById('dev-ip').value.trim();
+  if(!name || !ip) return;
+  devices.push({name, ip, type:document.getElementById('dev-type').value, status:document.getElementById('dev-status').value});
+  store.set('netops_devices', devices);
+  document.getElementById('dev-name').value=''; document.getElementById('dev-ip').value='';
+  renderDevices();
+});
+renderDevices();
+
+// ---------- network stats ----------
+let net = store.get('netops_stats', {devcount:String(devices.length), bw:'420 Mbps', latency:'12 ms', alerts:'0'});
+function renderNet(){
+  document.getElementById('net-cards').innerHTML = `
+    <div class="card"><div class="label">Devices online</div><div class="val">${esc(net.devcount)}</div></div>
+    <div class="card"><div class="label">Bandwidth use</div><div class="val">${esc(net.bw)}</div></div>
+    <div class="card"><div class="label">Avg latency</div><div class="val">${esc(net.latency)}</div></div>
+    <div class="card"><div class="label">Active alerts</div><div class="val">${esc(net.alerts)}</div></div>`;
+  document.getElementById('net-devcount').value = net.devcount;
+  document.getElementById('net-bw').value = net.bw;
+  document.getElementById('net-latency').value = net.latency;
+  document.getElementById('net-alerts').value = net.alerts;
+}
+document.getElementById('net-save').addEventListener('click', ()=>{
+  net = {
+    devcount: document.getElementById('net-devcount').value || net.devcount,
+    bw: document.getElementById('net-bw').value || net.bw,
+    latency: document.getElementById('net-latency').value || net.latency,
+    alerts: document.getElementById('net-alerts').value || net.alerts
+  };
+  store.set('netops_stats', net); renderNet();
+});
+renderNet();
+
+// ---------- settings ----------
+// Built-in list of current Ollama model tags (local + cloud). Edit this array
+// any time new models come out -- everything else in Settings is driven by it.
+const BUILTIN_MODELS = [
+  'llama3.1','llama3.2','llama3.3','llama4',
+  'gemma3','gemma4','gemma4:cloud',
+  'qwen2.5','qwen3','qwen3.5','qwen3.6','qwen3.8','qwen3-coder','qwen3-coder:480b-cloud','qwen4','qwen3-vl',
+  'deepseek-v3','deepseek-v3.1:671b-cloud','deepseek-v4-flash',
+  'mistral','mistral-large-4','mixtral',
+  'phi3','phi4','codellama','codegemma','starcoder2',
+  'granite4','granite4.2',
+  'nemotron-3','nemotron-3.5-lightning','nemotron-3.5-bolt','nemotron-3.5-super',
+  'glm-4.7-flash','glm-5.1','glm-5.3','glm-5.3-flash',
+  'kimi-k2','kimi-k2-thinking','kimi-k2.6','kimi-k3',
+  'gpt-oss:20b','gpt-oss:20b-cloud','gpt-oss:120b','gpt-oss:120b-cloud',
+  'minimax-m2.7','embeddinggemma','embeddinggemma-2','llava','tinyllama'
+];
+let cfg = store.get('netops_ollama_cfg', {url:'http://localhost:11434', model:'llama3.1', key:''});
+let modelOptions = store.get('netops_model_list', BUILTIN_MODELS);
+
+function populateModelSelect(selected){
+  const sel = document.getElementById('cfg-model');
+  const list = Array.from(new Set(modelOptions));
+  sel.innerHTML = list.map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('') + '<option value="__custom__">Custom…</option>';
+  const custom = document.getElementById('cfg-model-custom');
+  if(list.includes(selected)){
+    sel.value = selected; custom.style.display='none';
+  } else {
+    sel.value = '__custom__'; custom.style.display='block'; custom.value = selected;
+  }
+}
+function onModelSelectChange(){
+  const sel = document.getElementById('cfg-model');
+  const custom = document.getElementById('cfg-model-custom');
+  custom.style.display = sel.value === '__custom__' ? 'block' : 'none';
+}
+
+function renderCfg(){
+  document.getElementById('cfg-url').value = cfg.url;
+  populateModelSelect(cfg.model);
+  document.getElementById('cfg-key').value = cfg.key;
+  document.getElementById('chat-endpoint-label').textContent = cfg.url;
+  document.getElementById('chat-model-label').textContent = cfg.model;
+}
+document.getElementById('cfg-model').addEventListener('change', onModelSelectChange);
+document.getElementById('cfg-save').addEventListener('click', ()=>{
+  const sel = document.getElementById('cfg-model');
+  const modelVal = sel.value === '__custom__'
+    ? (document.getElementById('cfg-model-custom').value.trim() || 'llama3.1')
+    : sel.value;
+  cfg = {
+    url: document.getElementById('cfg-url').value.trim() || 'http://localhost:11434',
+    model: modelVal,
+    key: document.getElementById('cfg-key').value.trim()
+  };
+  store.set('netops_ollama_cfg', cfg);
+  renderCfg();
+  const s = document.getElementById('cfg-saved'); s.textContent = 'Saved.'; setTimeout(()=>s.textContent='',1500);
+});
+document.getElementById('cfg-fetch').addEventListener('click', async ()=>{
+  const status = document.getElementById('cfg-fetch-status');
+  const base = document.getElementById('cfg-url').value.trim().replace(/\/v1\/?$/,'').replace(/\/$/,'') || 'https://ollama.com/v1/api/tags';
+  status.textContent = 'Fetching…';
+  try{
+    const headers = {};
+    const key = document.getElementById('cfg-key').value.trim();
+    if(key) headers['Authorization'] = 'Bearer ' + key;
+    const resp = await fetch(base + '/api/tags', {headers});
+    if(!resp.ok) throw new Error('HTTP '+resp.status);
+    const data = await resp.json();
+    const names = (data.models || []).map(m=>m.name || m.model).filter(Boolean);
+    if(!names.length) throw new Error('Server returned no models');
+    modelOptions = Array.from(new Set([...names, ...BUILTIN_MODELS]));
+    store.set('netops_model_list', modelOptions);
+    populateModelSelect(cfg.model);
+    status.textContent = 'Loaded ' + names.length + ' model(s) from your server.';
+  }catch(err){
+    status.textContent = 'Could not fetch live list (' + err.message + '). Using the built-in list instead.';
+  }
+});
+renderCfg();
+
+// ---------- chat ----------
+const chatLog = document.getElementById('chat-log');
+let history = store.get('netops_chat_history', []);
+function paintHistory(){
+  chatLog.innerHTML = history.map(m=>`<div class="msg ${m.role==='user'?'user':'ai'}">${esc(m.content)}</div>`).join('');
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+function addSys(text){
+  const d = document.createElement('div'); d.className='msg sys'; d.textContent=text;
+  chatLog.appendChild(d); chatLog.scrollTop = chatLog.scrollHeight;
+  return d;
+}
+paintHistory();
+
+document.getElementById('chat-form').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const input = document.getElementById('chat-input');
+  const text = input.value.trim();
+  if(!text) return;
+  input.value='';
+  history.push({role:'user', content:text});
+  store.set('netops_chat_history', history);
+  paintHistory();
+  const thinking = addSys('Thinking…');
+
+  try{
+    const base = cfg.url.replace(/\/$/,'');
+    // Cloud (https://ollama.com/v1) and any /v1 base use the OpenAI-compatible
+    // /v1/chat/completions route; a plain local base (http://localhost:11434)
+    // uses Ollama's native /api/chat route.
+    const isOpenAIStyle = /\/v1$/.test(base);
+    const endpoint = isOpenAIStyle ? (base + '/chat/completions') : (base + '/api/chat');
+    const headers = {'Content-Type':'application/json'};
+    if(cfg.key) headers['Authorization'] = 'Bearer ' + cfg.key;
+    const resp = await fetch(endpoint, {
+      method:'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: history.map(m=>({role:m.role, content:m.content})),
+        stream:false
+      })
+    });
+    if(!resp.ok) throw new Error('HTTP '+resp.status+' from '+endpoint);
+    const data = await resp.json();
+    const reply = isOpenAIStyle
+      ? (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || JSON.stringify(data)
+      : (data.message && data.message.content) || JSON.stringify(data);
+    thinking.remove();
+    history.push({role:'assistant', content: reply});
+    store.set('netops_chat_history', history);
+    paintHistory();
+  }catch(err){
+    thinking.remove();
+    addSys('Could not reach Ollama at ' + cfg.url + ' — ' + err.message + '. Check Settings and that Ollama is running with CORS allowed for this origin.');
+  }
+});
+</script>
+</body>
+</html>
